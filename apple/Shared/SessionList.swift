@@ -30,12 +30,15 @@ nonisolated struct SessionListQuery: Hashable, Sendable {
     var parentSessionID = ""
 
     static let sessionsManagerFeature = "sessions_manager"
+    static let sessionsAgentIntroducedFeature = "sessions_agent_introduced"
+    /// Filters sessions by whether they were introduced by an agent ("0" or "1"; empty = no filter).
+    var agentIntroduced: String = ""
 
     var parameters: [String: String] {
         var out = ["summary": "1", "limit": String(Self.pageSize)]
         for (key, value) in [("state", state), ("machine_id", machine), ("project", project), ("group", group),
                              ("source", source), ("provider", provider), ("q", String(text.prefix(256))),
-                             ("manager", manager)] where !value.isEmpty {
+                             ("manager", manager), ("agent_introduced", agentIntroduced)] where !value.isEmpty {
             out[key] = value
         }
         if includeHidden { out["include_hidden"] = "1" }
@@ -133,9 +136,11 @@ nonisolated struct SessionListCounts: Decodable, Equatable, Sendable {
     var state: [String: Int]
     var revision: String
     var justFinished: Int? = nil
+    var agentIntroducedUnread: Int? = nil
     enum CodingKeys: String, CodingKey {
         case total, machine, project, group, state, revision
         case justFinished = "just_finished"
+        case agentIntroducedUnread = "agent_introduced_unread"
     }
 }
 
@@ -150,6 +155,7 @@ nonisolated extension SessionListCounts {
         revision = try container.decode(String.self, forKey: .revision)
         // Older hubs omit this additive count; a malformed one does not invalidate the other aggregates.
         justFinished = try? container.decodeIfPresent(Int.self, forKey: .justFinished)
+        agentIntroducedUnread = try? container.decodeIfPresent(Int.self, forKey: .agentIntroducedUnread)
     }
 }
 

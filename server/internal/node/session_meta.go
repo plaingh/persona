@@ -19,25 +19,26 @@ import (
 
 // quickMeta is a cheap summary of a transcript read from its head and tail only.
 type quickMeta struct {
-	size         int64
-	mtime        time.Time
-	title        string
-	titleManual  bool
-	titleSource  string
-	outputTokens int
-	codex        bool
-	first        string
-	activity     time.Time // last real exchange, the tail's or the last before it; zero when unknown, never the first prompt's (#5896)
-	queue        []string
-	loop         *proto.LoopInfo
-	toolLoop     toolLoopScan
-	goal         *proto.GoalInfo        // from backgroundTasks too: a goal is often set at the start of a long transcript
-	plan         *proto.PlanInfo        // from the same scan (bgPlan): a TodoWrite is often far back in a long turn
-	bg           []proto.BackgroundTask // from backgroundTasks: the tail alone misses tasks started earlier in a long turn
-	bgEnded      []proto.BackgroundTask // recent shell / Monitor outcomes from the same scan
-	bgWait       bool                   // bg and loop are not known yet (a big first read is running)
-	wf           []proto.Workflow       // workflow runs, as the transcript tells them (bgWorkflows)
-	wfScript     map[string]string      // their script files by run id
+	size            int64
+	mtime           time.Time
+	title           string
+	titleManual     bool
+	titleSource     string
+	outputTokens    int
+	codex           bool
+	agentIntroduced bool // Claude opening isSidechain or Agent Teams teamName/agentName (#19545)
+	first           string
+	activity        time.Time // last real exchange, the tail's or the last before it; zero when unknown, never the first prompt's (#5896)
+	queue           []string
+	loop            *proto.LoopInfo
+	toolLoop        toolLoopScan
+	goal            *proto.GoalInfo        // from backgroundTasks too: a goal is often set at the start of a long transcript
+	plan            *proto.PlanInfo        // from the same scan (bgPlan): a TodoWrite is often far back in a long turn
+	bg              []proto.BackgroundTask // from backgroundTasks: the tail alone misses tasks started earlier in a long turn
+	bgEnded         []proto.BackgroundTask // recent shell / Monitor outcomes from the same scan
+	bgWait          bool                   // bg and loop are not known yet (a big first read is running)
+	wf              []proto.Workflow       // workflow runs, as the transcript tells them (bgWorkflows)
+	wfScript        map[string]string      // their script files by run id
 	// cwd: where the session runs. An agent's latest directory (Claude Code writes the shell's directory after each
 	// Bash `cd` into every line), but where it started when that latest one is an assistant or health directory; for
 	// a session started in an assistant directory or inside a health space, the starting directory (#2368).
@@ -257,7 +258,8 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 	}
 	defer f.Close()
 	if strings.HasSuffix(path, ".zst") {
-		head, start := transcriptHeadZst(f)
+		head, start, agentIntro := transcriptHeadZst(f)
+		m.agentIntroduced = agentIntro
 		m.codex = head.Codex
 		m.cwd, m.start = head.Cwd, start
 		if identity.IsAssistantDir(start) || identity.InSpace(start) || start != "" && identity.IsAssistantDir(m.cwd) {
@@ -274,7 +276,8 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 		m.modeFromHead = m.mode != ""
 		return m
 	}
-	head, start := transcriptHead(f)
+	head, start, agentIntro := transcriptHead(f)
+	m.agentIntroduced = agentIntro
 	// What the tail may not repeat: a rollout names its directory, version and client on its first line only, its model
 	// and effort once a turn. Nothing of the head's exchange, turn or mode.
 	tm := transcript.Meta{Codex: head.Codex, Cwd: head.Cwd, Version: head.Version, VersionAt: head.VersionAt, Surface: head.Surface,
@@ -553,26 +556,26 @@ func (n *Node) mergeNamingMetadata(path string, m *quickMeta) {
 
 // transcriptHead reads a transcript's head up to its first prompt, for what belongs to the session's start: the first
 // prompt, and start, the first directory its lines name (head.Cwd moves with every `cd` they record).
-func transcriptHead(f *os.File) (head transcript.Meta, start string) {
+func transcriptHead(f *os.File) (head transcript.Meta, start string, agentIntroduced bool) {
 	// The first prompt is usually in the first 32 KB. A Codex rollout puts its instructions first (the assistant's
 	// AGENTS.md and snapshot: 74 KB in), so up to 256 KB is read while it has not turned up.
 	buf := make([]byte, 32*1024)
 	nr, _ := f.ReadAt(buf, 0)
 	for {
-		head, start = parseTranscriptHeadBytes(buf[:nr])
+		head, start, agentIntroduced = parseTranscriptHeadBytes(buf[:nr])
 		if head.FirstUser != "" || nr < len(buf) || len(buf) >= 256*1024 {
 			break
 		}
 		buf = make([]byte, len(buf)*2)
 		nr, _ = f.ReadAt(buf, 0)
 	}
-	return head, start
+	return head, start, agentIntroduced
 }
 
-func transcriptHeadZst(f *os.File) (head transcript.Meta, start string) {
+func transcriptHeadZst(f *os.File) (head transcript.Meta, start string, agentIntroduced bool) {
 	reader, closeReader, err := codexRolloutReader(f)
 	if err != nil {
-		return transcript.Meta{}, ""
+		return transcript.Meta{}, "", false
 	}
 	defer closeReader()
 	const maxHead = 256 * 1024
@@ -585,7 +588,7 @@ func transcriptHeadZst(f *os.File) (head transcript.Meta, start string) {
 		n, rerr := io.ReadFull(reader, chunk)
 		if n > 0 {
 			buf = append(buf, chunk[:n]...)
-			head, start = parseTranscriptHeadBytes(buf)
+			head, start, agentIntroduced = parseTranscriptHeadBytes(buf)
 			if head.Cwd != "" && head.FirstUser != "" {
 				break
 			}
@@ -594,14 +597,30 @@ func transcriptHeadZst(f *os.File) (head transcript.Meta, start string) {
 			break
 		}
 	}
-	return head, start
+	return head, start, agentIntroduced
 }
 
-func parseTranscriptHeadBytes(b []byte) (head transcript.Meta, start string) {
+func hasNonEmptyJSONString(line, key []byte) bool {
+	i := bytes.Index(line, key)
+	if i < 0 {
+		return false
+	}
+	rest := line[i+len(key):]
+	return len(rest) > 0 && rest[0] != '"'
+}
+
+func parseTranscriptHeadBytes(b []byte) (head transcript.Meta, start string, agentIntroduced bool) {
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		if bytes.Contains(line, []byte(`"cwd"`)) || bytes.Contains(line, []byte(`"type":"user"`)) ||
 			bytes.Contains(line, []byte(`"type":"permission-mode"`)) ||
 			bytes.Contains(line, []byte(`"type":"UserMessage"`)) { // Codex rollouts: session_meta, then the first prompt
+			if !head.Codex && !agentIntroduced {
+				if bytes.Contains(line, []byte(`"isSidechain":true`)) ||
+					hasNonEmptyJSONString(line, []byte(`"teamName":"`)) ||
+					hasNonEmptyJSONString(line, []byte(`"agentName":"`)) {
+					agentIntroduced = true
+				}
+			}
 			transcript.ParseLine(0, line, &head)
 			if start == "" {
 				start = head.Cwd
@@ -611,7 +630,7 @@ func parseTranscriptHeadBytes(b []byte) (head transcript.Meta, start string) {
 			}
 		}
 	}
-	return head, start
+	return head, start, agentIntroduced
 }
 
 // quickLine reads one line of a transcript's end into tm, as the quick read does: tail is the tree the line takes its

@@ -31,6 +31,10 @@ export function agentFilter(value: string | null): AgentFilter {
 
 export const isBotmux = (s: Session) => sessionHost(s) === "botmux";
 
+/** Whether a session was introduced by an agent or Persona manager rather than opened directly by the user. */
+export const isAgentIntroduced = (s: Pick<Session, "agent_introduced" | "is_subagent">): boolean =>
+  s.agent_introduced === true || s.is_subagent === true;
+
 /** The sessions the list shows: all of them, or all but botmux's while it is hidden. */
 export function withoutBotmux(sessions: Session[], hidden: boolean): Session[] {
   return hidden ? sessions.filter((s) => !isBotmux(s)) : sessions;
@@ -42,22 +46,32 @@ export function filterState(f: AgentFilter): AgentState | undefined {
 
 /** A muted agent that is working or finished unread is not counted or listed under "Unread" / "Working" (it sits under "Muted");
  * one that needs you still is, the same as the list's order. */
-export function matchesFilter(s: Session, f: AgentFilter, mutes: AgentMutes): boolean {
+export function matchesFilter(s: Session, f: AgentFilter, mutes: AgentMutes, hideAgentIntroducedUnread = false): boolean {
   if (f === "terminal") return sessionSource(s) === "terminal" && activityOf(s) !== "offline";
   if (f === "feishu") return sessionSource(s) === "feishu";
   const state = filterState(f);
   if (!state) return true;
   if (state === "working" && backgroundWaiting(s) !== (f === "bg_waiting")) return false;
   if (f === "needs" && s.view) return s.view.counted === true;
+  if (f === "unread" && hideAgentIntroducedUnread && isAgentIntroduced(s)) return false;
   return activityOf(s) === state && (state === "needs_you" || !isMuted(s, mutes));
 }
 
 export type FilterCounts = Record<Exclude<AgentFilter, "all">, number>;
 
-export function filterCounts(sessions: Session[], mutes: AgentMutes): FilterCounts {
+export function filterCounts(sessions: Session[], mutes: AgentMutes, hideAgentIntroducedUnread = false): FilterCounts {
   const out: FilterCounts = { needs: 0, unread: 0, working: 0, bg_waiting: 0, feishu: 0, terminal: 0 };
-  for (const s of sessions) for (const f of ["needs", "unread", "working", "bg_waiting", "feishu", "terminal"] as const) if (matchesFilter(s, f, mutes)) out[f]++;
+  for (const s of sessions) for (const f of ["needs", "unread", "working", "bg_waiting", "feishu", "terminal"] as const) if (matchesFilter(s, f, mutes, hideAgentIntroducedUnread)) out[f]++;
   return out;
+}
+
+/** Count of unmuted unread sessions that were introduced by an agent. */
+export function agentIntroducedUnreadCount(sessions: readonly Session[], mutes: AgentMutes): number {
+  let n = 0;
+  for (const s of sessions) {
+    if (isAgentIntroduced(s) && matchesFilter(s, "unread", mutes, false)) n++;
+  }
+  return n;
 }
 
 /** "All", and the states that have agents right now; the chosen one stays while it empties, so it can be left. */
@@ -66,14 +80,14 @@ export function shownFilters(selection: AgentFilter, counts: FilterCounts): Agen
 }
 
 /** The tab filter tracks current membership. Other filters can also retain rows shown earlier in the visit. */
-export function applyFilter(sessions: Session[], f: AgentFilter, mutes: AgentMutes, kept: ReadonlySet<string>): Session[] {
+export function applyFilter(sessions: Session[], f: AgentFilter, mutes: AgentMutes, kept: ReadonlySet<string>, hideAgentIntroducedUnread = false): Session[] {
   if (f === "all") return sessions;
-  return sessions.filter((s) => matchesFilter(s, f, mutes) || (f !== "terminal" && kept.has(agentKey(s))));
+  return sessions.filter((s) => matchesFilter(s, f, mutes, hideAgentIntroducedUnread) || (f !== "terminal" && kept.has(agentKey(s))));
 }
 
 /** What a filter matches now, by key (what `kept` starts from when it is chosen). */
-export function matchingKeys(sessions: Session[], f: AgentFilter, mutes: AgentMutes): Set<string> {
-  return new Set(f === "all" ? [] : sessions.filter((s) => matchesFilter(s, f, mutes)).map(agentKey));
+export function matchingKeys(sessions: Session[], f: AgentFilter, mutes: AgentMutes, hideAgentIntroducedUnread = false): Set<string> {
+  return new Set(f === "all" ? [] : sessions.filter((s) => matchesFilter(s, f, mutes, hideAgentIntroducedUnread)).map(agentKey));
 }
 
 /** Takes in newly matching keys while the filter stays chosen (#12585, iOS onChange(of: matching)); same set when unchanged. */

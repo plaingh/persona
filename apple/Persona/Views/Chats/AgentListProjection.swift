@@ -255,6 +255,14 @@ nonisolated struct AgentListProjection: Sendable {
         /// Each hub's space order, from the hubs that send one (`RuntimeSessionLists.spaceOrders`, #19150): By Project
         /// draws their spaces in it. Empty: every space in the app's own order (`SpaceGroup.build`).
         var spaceOrders: [String: SpaceOrder] = [:]
+        /// Hub groups whose `hide_agent_introduced_unread` setting is enabled.
+        var hideAgentIntroducedUnreadGroups: Set<String> = []
+        /// Per-visit override inside Unread that temporarily reveals hidden agent-introduced sessions.
+        var revealAgentIntroducedUnread = false
+
+        func hidesAgentIntroducedUnread(_ session: Session) -> Bool {
+            !revealAgentIntroducedUnread && hideAgentIntroducedUnreadGroups.contains(session.group)
+        }
         func pinned(_ key: SessionKey) -> Bool {
             preferences[key.group]?.pins.sessions.contains("\(key.machineID)/\(key.sessionID)") == true
         }
@@ -328,6 +336,8 @@ nonisolated struct AgentListProjection: Sendable {
     var tree: [RepoTree.Host] = []
     var byHost = false
     var filterCounts: [AgentFilter: Int] = [:]
+    /// Unmuted unread sessions in `base` that were introduced by an agent (for Unread inline toggle / discovery tip).
+    var agentIntroducedUnreadCount = 0
     var sessionsByKey: [SessionKey: Session] = [:]
     var machinesByRef: [MachineRef: Machine] = [:]
     var scopes: [String: RuntimeSessionLists.Scope] = [:]
@@ -448,12 +458,19 @@ nonisolated struct AgentListProjection: Sendable {
             if !settings.query.isEmpty { result.taskMatches[root.key] = CodexTasks.kept(tasks, passing: admits) }
             return true
         }
+        result.agentIntroducedUnreadCount = result.base.count {
+            !$0.isNestedSubtask && $0.isAgentIntroduced && AgentFilter.unread.matches($0, muted: settings.muted($0), hideAgentIntroducedUnread: false)
+        }
         for filter in AgentFilter.allCases where filter != .all {
             // A subtask whose parent is not drawn is a row of its own, not an agent counted (Android, the hub's Fleet counts).
-            result.filterCounts[filter] = result.base.count { !$0.isNestedSubtask && filter.matches($0, muted: settings.muted($0)) }
+            result.filterCounts[filter] = result.base.count {
+                !$0.isNestedSubtask && filter.matches($0, muted: settings.muted($0), hideAgentIntroducedUnread: settings.hidesAgentIntroducedUnread($0))
+            }
         }
         if settings.filter != .all {
-            result.matching = Set(result.base.filter { settings.filter.matches($0, muted: settings.muted($0)) }.map(\.key))
+            result.matching = Set(result.base.filter {
+                settings.filter.matches($0, muted: settings.muted($0), hideAgentIntroducedUnread: settings.hidesAgentIntroducedUnread($0))
+            }.map(\.key))
         }
         result.filtered = settings.filter == .all ? result.base : result.base.filter {
             result.matching.contains($0.key) || settings.kept.contains($0.key)

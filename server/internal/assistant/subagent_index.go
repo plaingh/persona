@@ -48,7 +48,18 @@ func (s *Service) ensureLegacySubagentsLoaded(ctx context.Context) {
 			Origin:        proto.SubagentOriginDispatch,
 		}})
 	}
+	var introduced [][2]string
+	noteAgentSource := func(machine, session, source string) {
+		if machine == "" || session == "" {
+			return
+		}
+		switch source {
+		case "assistant_start", sourceSpawned, sourceReview, "dispatched":
+			introduced = append(introduced, [2]string{machine, session})
+		}
+	}
 	addSpawned := func(machine, session, source, via string) {
+		noteAgentSource(machine, session, source)
 		if source != sourceSpawned || via == "" || machine == "" || session == "" {
 			return
 		}
@@ -109,6 +120,14 @@ func (s *Service) ensureLegacySubagentsLoaded(ctx context.Context) {
 			}
 		}
 		s.putSubagentLinkLocked(item.machine, item.session, item.link)
+	}
+	if len(introduced) > 0 {
+		if f.agentIntroduced == nil {
+			f.agentIntroduced = map[[2]string]bool{}
+		}
+		for _, key := range introduced {
+			f.agentIntroduced[key] = true
+		}
 	}
 	if todosOK {
 		f.subagentsLegacyLoaded = true
@@ -324,32 +343,37 @@ func (s *Service) decorateSubagents(ctx context.Context, machine string, list []
 	}
 	f := &s.fleet
 	f.subagentsMu.RLock()
-	if len(f.subagents) == 0 {
-		f.subagentsMu.RUnlock()
-		return
-	}
+	hasSubs := len(f.subagents) > 0
+	hasIntro := len(f.agentIntroduced) > 0
 	for i := range list {
 		row := &list[i]
 		if row.Assistant || row.SessionID == "" {
 			continue
 		}
-		link, ok := f.subagents[[2]string{machine, row.SessionID}]
-		if !ok {
-			continue
+		key := [2]string{machine, row.SessionID}
+		if hasSubs {
+			if link, ok := f.subagents[key]; ok {
+				row.IsSubagent = true
+				if row.ParentSessionID == "" {
+					row.ParentSessionID = link.ParentSession
+				}
+				parentMachine := ""
+				if link.ParentMachine != "" && link.ParentMachine != machine {
+					parentMachine = link.ParentMachine
+				}
+				row.SetSubagentProvenance(
+					cmp.Or(row.ParentMachineID(), parentMachine),
+					cmp.Or(row.A2ATaskID(), link.A2ATaskID),
+					cmp.Or(row.SubagentOrigin(), link.Origin),
+				)
+				row.SetAgentIntroduced(true)
+				continue
+			}
 		}
-		row.IsSubagent = true
-		if row.ParentSessionID == "" {
-			row.ParentSessionID = link.ParentSession
+		if !row.AgentIntroduced() && (row.Quiet || (hasIntro && f.agentIntroduced[key]) ||
+			strings.HasPrefix(row.CreationID(), "todo_") || row.IsAgentIntroduced()) {
+			row.SetAgentIntroduced(true)
 		}
-		parentMachine := ""
-		if link.ParentMachine != "" && link.ParentMachine != machine {
-			parentMachine = link.ParentMachine
-		}
-		row.SetSubagentProvenance(
-			cmp.Or(row.ParentMachineID(), parentMachine),
-			cmp.Or(row.A2ATaskID(), link.A2ATaskID),
-			cmp.Or(row.SubagentOrigin(), link.Origin),
-		)
 	}
 	f.subagentsMu.RUnlock()
 }
@@ -400,4 +424,18 @@ func (s *Service) pruneSubagentChecked(machine string, list []proto.Session, arc
 		}
 	}
 	f.subagentsMu.Unlock()
+}
+
+// recordAgentIntroduced marks (machine, session) in memory as introduced by Persona Assistant, review, dispatch, or
+// another Agent so decorateSubagents stamps agent_introduced immediately without waiting for a reload (#19545).
+func (s *Service) recordAgentIntroduced(machine, session string) {
+	if machine == "" || session == "" {
+		return
+	}
+	s.fleet.subagentsMu.Lock()
+	if s.fleet.agentIntroduced == nil {
+		s.fleet.agentIntroduced = map[[2]string]bool{}
+	}
+	s.fleet.agentIntroduced[[2]string{machine, session}] = true
+	s.fleet.subagentsMu.Unlock()
 }

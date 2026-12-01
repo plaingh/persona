@@ -4,6 +4,7 @@ import persona.core.contracts.CoreText.Key
 import persona.core.contracts.CoreText
 import persona.core.contracts.AgentState
 import persona.core.contracts.DirectionTree
+import persona.core.contracts.GroupKeys
 import persona.core.contracts.Machine
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
@@ -51,7 +52,16 @@ data class AgentListSettings(
     val pendingFoldedTabs: Set<String>? = null,
     /** Where rows seen during this visit stay until the next list refresh. */
     val heldSeen: Map<String, AgentSeenPlace> = emptyMap(),
+    /** When enabled, agent-introduced sessions are excluded from Unread counts and the Unread quick filter. */
+    val hideAgentIntroducedUnread: Boolean = false,
+    /** Hub namespaces whose `hide_agent_introduced_unread` preference is enabled. */
+    val hideAgentIntroducedUnreadHubs: Set<String?> = emptySet(),
+    /** Per-visit inline override inside Unread to temporarily reveal hidden agent-introduced sessions. */
+    val revealAgentIntroducedUnread: Boolean = false,
 ) {
+    fun hidesAgentIntroducedUnread(session: persona.core.contracts.Session): Boolean =
+        !revealAgentIntroducedUnread && (hideAgentIntroducedUnread ||
+            (hideAgentIntroducedUnreadHubs.isNotEmpty() && GroupKeys.namespaceOf(session.machineId) in hideAgentIntroducedUnreadHubs))
     private val nativePinnedWorkspaces by lazy {
         workspaces.filter { it.inRepositoryCatalog && it.nativePin != null }
             .mapTo(mutableSetOf()) { it.repoWorkspaceKey }
@@ -120,12 +130,13 @@ enum class AgentQuickFilter(val state: AgentState?, val source: AgentSource? = n
     BackgroundWaiting(AgentState.Working),
     /** Where the agent was opened (#2526): a botmux session (its Feishu group) or a herdr pane. */
     Feishu(null, AgentSource.Feishu), Terminal(null, AgentSource.Terminal);
-    fun matches(session: AgentSession) = when {
+    fun matches(session: AgentSession, hideAgentIntroducedUnread: Boolean = false) = when {
         source != null -> session.session.agentSource == source
         // the rows the manager counts for the owner (`view.counted`): not a muted one, a quiet task's, or one its supervisor holds
         this == NeedsYou -> session.session.countsAsNeedsYou
         this == BackgroundWaiting -> session.waitsInBackground
         this == Working -> session.state == AgentState.Working && !session.waitsInBackground
+        this == Unread -> session.state == AgentState.Unread && !(hideAgentIntroducedUnread && session.session.isAgentIntroduced)
         else -> state == null || session.state == state
     }
     companion object {
@@ -181,6 +192,8 @@ data class AgentListResult(
     val quietTitle: CoreText? = null,
     val machines: List<AgentMachineGroup> = emptyList(),
     val children: Map<String, List<AgentSession>> = emptyMap(),
+    /** Unmuted unread rows in the current scope that were introduced by an agent. */
+    val agentIntroducedUnreadCount: Int = 0,
 )
 
 data class AgentMachineGroup(
@@ -304,13 +317,16 @@ fun buildFlatAgentList(
             !(settings.hideBotmux && it.session.isBotmux)
     }
     val base = scoped.filter { settings.admitsWords(it.session, query, pins, machineNames, settings.now) }
+    val agentIntroducedUnreadCount = base.count { row ->
+        !row.isNestedSubtask && row.session.isAgentIntroduced && AgentQuickFilter.Unread.matches(row, hideAgentIntroducedUnread = false)
+    }
     val counts = AgentQuickFilter.entries.filter { it != AgentQuickFilter.All }
         .associateWith { filter ->
-            base.count { row -> !row.isNestedSubtask && filter.matches(row) &&
+            base.count { row -> !row.isNestedSubtask && filter.matches(row, settings.hidesAgentIntroducedUnread(row.session)) &&
                 (filter != AgentQuickFilter.Feishu || settings.grouping == AgentGrouping.Recent || settings.draws(row, pins)) }
         }
     val filtered = base.map { it.placingSeenRow(settings.heldSeen[it.id], mutes) }.filter {
-        settings.quick.matches(it) || it.id in settings.kept ||
+        settings.quick.matches(it, settings.hidesAgentIntroducedUnread(it.session)) || it.id in settings.kept ||
             settings.quick == AgentQuickFilter.Unread && it.seenPlace == AgentSeenPlace.Unread
     }
     val pinned = filtered.filter { it.id in pins.sessions }.sortedBy { pins.sessions.indexOf(it.id) }
@@ -435,7 +451,7 @@ fun buildFlatAgentList(
                     machineFolded, repoCount = repos.size, waitingInBackground = members.count { !it.isNestedSubtask && it.waitsInBackground })
             }
             return AgentListResult(counts, result, filtered.filter { it.state == AgentState.Unread }.map { it.id },
-                machines = machineGroups)
+                machines = machineGroups, agentIntroducedUnreadCount = agentIntroducedUnreadCount)
         }
         AgentGrouping.MachineSpace -> {
             // Keep each session in a single leaf group; machine headers only reference those leaves.
@@ -465,7 +481,7 @@ fun buildFlatAgentList(
                     machineFolded, waitingInBackground = members.count { !it.isNestedSubtask && it.waitsInBackground })
             }
             return AgentListResult(counts, result, filtered.filter { it.state == AgentState.Unread }.map { it.id },
-                machines = machineGroups)
+                machines = machineGroups, agentIntroducedUnreadCount = agentIntroducedUnreadCount)
         }
         AgentGrouping.State -> {
             // A section per phase, each folded from its header; Idle starts folded and its header is its one fold, with no
@@ -649,7 +665,7 @@ fun buildFlatAgentList(
         }
     }
     return AgentListResult(counts, result, filtered.filter { it.state == AgentState.Unread }.map { it.id }, quietTitle,
-        children = placedChildren)
+        children = placedChildren, agentIntroducedUnreadCount = agentIntroducedUnreadCount)
 }
 
 /** A repository's or working tree's heading: its name, "Other" for sessions without a cwd ([UnnamedRepo]). */

@@ -97,6 +97,9 @@ func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy 
 	origin := codexThreadOriginIn(src, pass) // a rollout's first line, else the App's database row (#8191)
 	s.ParentThreadID = firstNonEmpty(s.ParentThreadID, origin.parent)
 	s.IsSubagent = origin.sub || s.ParentThreadID != ""
+	if s.IsSubagent || origin.agentCreated || origin.exec {
+		s.SetAgentIntroduced(true)
+	}
 	if s.ParentThreadID != "" {
 		s.ParentSessionID = codexSourceID(src.home, s.ParentThreadID, legacy)
 	}

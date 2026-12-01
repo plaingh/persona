@@ -26,6 +26,9 @@ const agentsSortKey = "agents.sort"
 // The Agents list's row style (#18851), the same words as the iPhone's.
 const agentsRowStyleKey = "agents.row_style"
 
+// Quiet mode for Agent-introduced sessions in Unread (#19545): off by default until the user opts in.
+const agentsHideAgentIntroducedUnreadKey = "agents.hide_agent_introduced_unread"
+
 // agentsDisplay is the answer of GET / PUT display-settings. SortByActivity and ShowFilter are the effective values: the
 // saved choice, else manager.json's agents.sort_by_activity / agents.show_filter, else off.
 // BotmuxOwnerUnionID is the BotMux Owner Union ID, "" for none (agents_botmux_owner.go); always sent, so a client knows
@@ -33,15 +36,16 @@ const agentsRowStyleKey = "agents.row_style"
 // decides SortByActivity (on for updated only), and without one Sort follows a saved or configured SortByActivity
 // (updated on, structural off).
 type agentsDisplay struct {
-	ShowBotmux         bool                         `json:"show_botmux"`
-	Configured         bool                         `json:"configured"`
-	UseHerdrTabName    bool                         `json:"use_herdr_tab_name"`
-	SortByActivity     bool                         `json:"sort_by_activity"`
-	ShowFilter         bool                         `json:"show_filter"`
-	BotmuxOwnerUnionID proto.BotmuxOwnerUnionID     `json:"botmux_owner_union_id"`
-	Grouping           assistantwire.AgentsGrouping `json:"grouping"`
-	Sort               assistantwire.AgentsSort     `json:"sort"`
-	RowStyle           assistantwire.AgentsRowStyle `json:"row_style"`
+	ShowBotmux                bool                         `json:"show_botmux"`
+	Configured                bool                         `json:"configured"`
+	UseHerdrTabName           bool                         `json:"use_herdr_tab_name"`
+	SortByActivity            bool                         `json:"sort_by_activity"`
+	ShowFilter                bool                         `json:"show_filter"`
+	BotmuxOwnerUnionID        proto.BotmuxOwnerUnionID     `json:"botmux_owner_union_id"`
+	Grouping                  assistantwire.AgentsGrouping `json:"grouping"`
+	Sort                      assistantwire.AgentsSort     `json:"sort"`
+	RowStyle                  assistantwire.AgentsRowStyle `json:"row_style"`
+	HideAgentIntroducedUnread bool                         `json:"hide_agent_introduced_unread"`
 }
 
 func (s *Service) readAgentsDisplay(ctx context.Context) (agentsDisplay, error) {
@@ -68,6 +72,10 @@ func (s *Service) readAgentsDisplay(ctx context.Context) (agentsDisplay, error) 
 		out.BotmuxOwnerUnionID, err = s.readBotmuxOwner(ctx)
 	}
 	if err == nil {
+		_, err = st.Setting(ctx, agentsHideAgentIntroducedUnreadKey, &out.HideAgentIntroducedUnread)
+	}
+	if err == nil {
+		s.setHideAgentIntroducedUnreadCached(out.HideAgentIntroducedUnread)
 		err = readAgentsListView(ctx, st, &out, activitySaved || agents.SortByActivity != nil)
 	}
 	return out, err
@@ -142,10 +150,11 @@ func (s *Service) agentsDisplayRoutes() {
 			return
 		}
 		var in struct {
-			ShowBotmux      *bool `json:"show_botmux"`
-			UseHerdrTabName *bool `json:"use_herdr_tab_name"`
-			SortByActivity  *bool `json:"sort_by_activity"`
-			ShowFilter      *bool `json:"show_filter"`
+			ShowBotmux                *bool `json:"show_botmux"`
+			UseHerdrTabName           *bool `json:"use_herdr_tab_name"`
+			SortByActivity            *bool `json:"sort_by_activity"`
+			ShowFilter                *bool `json:"show_filter"`
+			HideAgentIntroducedUnread *bool `json:"hide_agent_introduced_unread"`
 			// BotmuxOwnerUnionID: a union_id (on_…, trimmed) or "" to clear it.
 			BotmuxOwnerUnionID *string `json:"botmux_owner_union_id"`
 			// Grouping and Sort: one of the words agentlistviewadapt knows (#18750); any other is a 400.
@@ -156,7 +165,7 @@ func (s *Service) agentsDisplayRoutes() {
 		}
 		err := decodeBody(w, r, &in, 1<<16)
 		sent := 0
-		for _, p := range []*bool{in.ShowBotmux, in.UseHerdrTabName, in.SortByActivity, in.ShowFilter} {
+		for _, p := range []*bool{in.ShowBotmux, in.UseHerdrTabName, in.SortByActivity, in.ShowFilter, in.HideAgentIntroducedUnread} {
 			if p != nil {
 				sent++
 			}
@@ -167,7 +176,7 @@ func (s *Service) agentsDisplayRoutes() {
 			}
 		}
 		if err != nil || sent != 1 || in.OnlyIfUnset && in.ShowBotmux == nil {
-			writeBodyErr(w, err, errors.New("send one of show_botmux, use_herdr_tab_name, sort_by_activity, show_filter, botmux_owner_union_id, grouping, sort or row_style, with only_if_unset allowed for show_botmux"))
+			writeBodyErr(w, err, errors.New("send one of show_botmux, use_herdr_tab_name, sort_by_activity, show_filter, hide_agent_introduced_unread, botmux_owner_union_id, grouping, sort or row_style, with only_if_unset allowed for show_botmux"))
 			return
 		}
 		var grouping assistantwire.AgentsGrouping
@@ -230,6 +239,8 @@ func (s *Service) agentsDisplayRoutes() {
 			err = st.PutSetting(r.Context(), agentsRowStyleKey, style)
 		} else if in.BotmuxOwnerUnionID != nil {
 			err = st.PutSetting(r.Context(), agentsBotmuxOwnerKey, string(owner))
+		} else if in.HideAgentIntroducedUnread != nil {
+			err = st.PutSetting(r.Context(), agentsHideAgentIntroducedUnreadKey, *in.HideAgentIntroducedUnread)
 		} else {
 			err = st.PutSetting(r.Context(), agentsShowFilterKey, *in.ShowFilter)
 		}
@@ -240,6 +251,10 @@ func (s *Service) agentsDisplayRoutes() {
 		if in.BotmuxOwnerUnionID != nil {
 			s.syncBotmuxOwnerToNodes(r.Context())
 		}
+		if in.HideAgentIntroducedUnread != nil {
+			s.setHideAgentIntroducedUnreadCached(*in.HideAgentIntroducedUnread)
+			s.liveChanged(false)
+		}
 		out, err := s.readAgentsDisplay(r.Context())
 		if err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, err)
@@ -247,4 +262,31 @@ func (s *Service) agentsDisplayRoutes() {
 		}
 		apierr.WriteJSON(w, out)
 	})
+}
+
+func (s *Service) setHideAgentIntroducedUnreadCached(on bool) {
+	s.fleet.hideAgentIntroMu.Lock()
+	s.fleet.hideAgentIntro = on
+	s.fleet.hideAgentIntroLoaded = true
+	s.fleet.hideAgentIntroMu.Unlock()
+}
+
+// hideAgentIntroducedUnread reports whether the owner opted into filtering Agent-introduced sessions out of Unread
+// and silencing their normal finished pushes (#19545). Off by default.
+func (s *Service) hideAgentIntroducedUnread(ctx context.Context) bool {
+	s.fleet.hideAgentIntroMu.RLock()
+	loaded, val := s.fleet.hideAgentIntroLoaded, s.fleet.hideAgentIntro
+	s.fleet.hideAgentIntroMu.RUnlock()
+	if loaded {
+		return val
+	}
+	var on bool
+	if st := s.store(); st != nil {
+		_, err := st.Setting(ctx, agentsHideAgentIntroducedUnreadKey, &on)
+		if err != nil {
+			return false
+		}
+	}
+	s.setHideAgentIntroducedUnreadCached(on)
+	return on
 }

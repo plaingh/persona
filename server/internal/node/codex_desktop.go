@@ -622,8 +622,9 @@ type codexOrigin struct {
 	cli     bool
 	// exec: a one-shot run a program started (`codex exec`, an SDK, the App's background runs) or a subagent of one:
 	// nobody's conversation, not listed in Agents (programRun).
-	exec bool
-	sub  bool
+	exec         bool
+	sub          bool
+	agentCreated bool // thread_source == "agent_created_thread" (#19545)
 	// guardian: an approval review, a subagent of source {"subagent": {"other": "guardian"}} that Codex runs on a tool
 	// call before the call runs. Its rollout holds only the review's request and assessment: not listed (#5486).
 	guardian   bool
@@ -753,6 +754,7 @@ func readCodexOriginIn(path string, pass *codexListPass) codexOrigin {
 	o.source = source
 	o.exec = source == "exec" || m.Payload.Originator == "codex_exec" || strings.HasPrefix(m.Payload.Originator, "codex_sdk")
 	o.userChat = o.desktop && source == "vscode" && m.Payload.ThreadSource == "user"
+	o.agentCreated = m.Payload.ThreadSource == "agent_created_thread"
 	var spawned string
 	spawned, o.guardian, o.sub = codexSourceObject(m.Payload.Source)
 	o.parent = firstNonEmpty(m.Payload.Parent, spawned)

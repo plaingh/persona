@@ -110,6 +110,11 @@ pub struct Session {
     /// Already folded by the client's SideFold/ChildSessions input preparation, not a child to fold again.
     #[serde(default)]
     pub nested_subtask: bool,
+    #[serde(default)]
+    pub is_subagent: bool,
+    /// Introduced by an Agent rather than opened directly by the user (#19545).
+    #[serde(default)]
+    pub agent_introduced: bool,
     /// Prepared CodexTasks descendants. They participate in query admission but never become separate rows or counts.
     #[serde(default)]
     pub search_subtasks: Vec<Session>,
@@ -299,6 +304,10 @@ impl Session {
     fn is_codex(&self) -> bool {
         self.agent.as_deref() == Some("codex")
             || matches!(self.source_kind.as_deref(), Some("codex_app_server" | "codex_history"))
+    }
+
+    pub fn is_agent_introduced(&self) -> bool {
+        self.agent_introduced || self.is_subagent
     }
 
     fn is_claude(&self) -> bool {

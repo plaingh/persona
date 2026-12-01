@@ -143,6 +143,12 @@ type SessionHierarchy struct {
 	// terminal input, #12604). Stored here so ordinary rows stay inside Session's 1,536-byte allocation size class;
 	// encoded as the top-level "external_turn" key only when true. Use Session.ExternalTurn / SetExternalTurn.
 	ExternalTurn bool `json:"external_turn,omitempty"`
+	// AgentIntroduced reports that this session was introduced by an Agent or automated workflow (native subagent,
+	// Codex agent_created_thread, Antigravity subagent/swarm/internal conversation, child CLI launched inside another
+	// Agent's shell, or Persona assistant/A2A/dispatch/task_spawn/review start) rather than opened directly by the user
+	// (#19545). Stored here so ordinary user rows stay inside Session's 1,536-byte allocation size class; encoded as
+	// top-level "agent_introduced" only when true. Use Session.AgentIntroduced / SetAgentIntroduced / IsAgentIntroduced.
+	AgentIntroduced bool `json:"agent_introduced,omitempty"`
 }
 
 // View is the session's five-phase view, nil from a hub that does not send one (FeatureAgentView) and on a row the
@@ -258,7 +264,7 @@ func (h *SessionHierarchy) empty() bool {
 		h.ParentMachineID == "" && h.A2ATaskID == "" && h.SubagentOrigin == "" &&
 		h.Children == nil && len(h.EngineHistory) == 0 && h.CompletedTodo == nil && len(h.Aliases) == 0 &&
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
-		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn
+		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.AgentIntroduced
 }
 
 // OutputTokensValue is the cumulative generated output recorded for the row.
@@ -666,4 +672,27 @@ func (s *Session) FoldedState() string {
 		return StateUnread
 	}
 	return s.State
+}
+
+// AgentIntroduced reports whether the explicit agent_introduced flag is set on the row (#19545).
+func (s *Session) AgentIntroduced() bool {
+	return s.Hierarchy != nil && s.Hierarchy.AgentIntroduced
+}
+
+// SetAgentIntroduced marks whether this session was introduced by an Agent without mutating other copies of the row.
+func (s *Session) SetAgentIntroduced(introduced bool) {
+	if s.AgentIntroduced() == introduced {
+		return
+	}
+	h := s.hierarchy()
+	h.AgentIntroduced = introduced
+	s.setHierarchy(h)
+}
+
+// IsAgentIntroduced reports whether this session was introduced by an Agent, either via the explicit
+// agent_introduced flag or via explicit subagent/child ancestry (#19545).
+func (s Session) IsAgentIntroduced() bool {
+	return s.AgentIntroduced() || s.IsSubagent || s.IsCodexSubagent() ||
+		s.ParentSessionID != "" || s.AskingParentSessionID() != "" ||
+		s.SubagentOrigin() != "" || (s.RootSessionID != "" && s.RootSessionID != s.SessionID)
 }

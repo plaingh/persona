@@ -1596,6 +1596,34 @@ export struct SettingsPage {
                 .id('appearance.use-herdr-tab-name')
             }.width('100%').constraintSize({ minHeight: Tokens.touch }).padding({ left: Tokens.page, right: Tokens.page, top: Tokens.fine, bottom: Tokens.fine })
           }
+          if (this.model.hideAgentIntroducedUnreadSupported) {
+            Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.page })
+            Row({ space: Tokens.inset }) {
+              Column({ space: Tokens.fine }) {
+                Text(tr('agents_hide_agent_introduced_unread'))
+                  .fontSize(Tokens.body)
+                  .maxFontScale(Tokens.interfaceFontMaxScale)
+                  .fontColor(Colors.ink)
+                  .width('100%')
+                Text(tr('agents_hide_agent_introduced_unread_hint'))
+                  .fontSize(Tokens.caption)
+                  .maxFontScale(Tokens.interfaceScaleFor(Tokens.caption))
+                  .fontColor(Colors.secondary)
+                  .width('100%')
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Toggle({ type: ToggleType.Switch, isOn: this.model.hideAgentIntroducedUnread })
+                .selectedColor(Colors.action)
+                .enabled(!this.model.agentsDisplaySaving && this.model.connected && !this.model.demo)
+                .onChange((value: boolean) => {
+                  if (value !== this.model.hideAgentIntroducedUnread) {
+                    Haptics.selection();
+                    this.model.setHideAgentIntroducedUnread(value);
+                  }
+                })
+                .accessibilityText(tr('agents_hide_agent_introduced_unread'))
+                .id('appearance.hide-agent-introduced-unread')
+            }.width('100%').constraintSize({ minHeight: Tokens.touch }).padding({ left: Tokens.page, right: Tokens.page, top: Tokens.fine, bottom: Tokens.fine })
+          }
         }
         .width('100%')
         .clip(true)

@@ -143,6 +143,13 @@ type fleetBook struct {
 	subagents             map[[2]string]subagentLink
 	subagentsChecked      map[string]map[string]struct{} // machine -> checked sessionIDs
 	subagentsByTask       map[string][2]string
+	// agentIntroduced: durable (machine, session) -> true for manager-introduced Agent sessions (assistant_start,
+	// spawned, review, dispatched; #19545). Protected by subagentsMu.
+	agentIntroduced map[[2]string]bool
+
+	hideAgentIntroMu     sync.RWMutex
+	hideAgentIntroLoaded bool
+	hideAgentIntro       bool
 
 	// rep is the last snapshot's parts the session lists show (fleetTakeSnapshot).
 	rep fleetReport

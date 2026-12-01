@@ -283,6 +283,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				n.setBackgroundWait(&s) // bgwait.go (#6045, #13744)
 				s.Loop, s.Goal, s.Plan = m.loop, m.goal, m.plan
 				s.Subagents = n.subagents(id)
+				if m.agentIntroduced {
+					s.SetAgentIntroduced(true)
+				}
 			}
 		}
 		if codexPaneHome != "" && pass.homeUnavailable(codexPaneHome) {
@@ -332,6 +335,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		}
 		if a.Agent == "codex" {
 			n.codexPaneControls(&s, rollout)
+			if rolloutPath != "" {
+				if o := readCodexOriginIn(rolloutPath, pass); o.sub || o.agentCreated || o.exec {
+					s.SetAgentIntroduced(true)
+				}
+			}
 		} else if a.Agent == "claude" {
 			n.claudeTerminalSpeedRow(&s, rollout)
 		}
@@ -361,6 +369,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				if runtimeRow, preview, ok := n.runtimes.agyPaneRuntimeRow(runtimeID); ok {
 					hasRuntimeRow = true
 					companionPreview = preview
+					if runtimeRow.AgentIntroduced() {
+						s.SetAgentIntroduced(true)
+					}
 					if s.Model == "" {
 						s.Model = runtimeRow.Model
 					}
@@ -409,6 +420,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			}
 			if a.Agent == agyAgent {
 				conversation := agyConversations[id]
+				if conversation != "" && probeAgyConversation(n.agyRootFor(conversation), conversation) == agyTranscriptSubagent {
+					s.SetAgentIntroduced(true)
+				}
 				u, readable := n.agyTranscriptMeta(conversation)
 				if readable {
 					// Rev changes whenever the transcript does (its size), as on every transcript-backed row: the apps

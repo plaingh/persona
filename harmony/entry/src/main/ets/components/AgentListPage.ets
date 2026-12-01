@@ -1253,6 +1253,82 @@ export struct AgentListPage {
     });
   }
 
+  @Builder agentIntroducedUnreadRow() {
+    if (this.model.hideAgentIntroducedUnread) {
+      ListItem() {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 10 }) {
+            SymbolGlyph(Symbols.filter)
+              .fontSize(Tokens.interfaceFontVp(15, this.environment.fontScale))
+              .fontColor([Colors.secondary])
+            Text((this.workspace.revealAgentIntroducedUnread ? tr('agents_agent_introduced_unread_shown') : tr('agents_agent_introduced_unread_hidden')).replace('{count}', String(this.workspace.agentIntroducedUnreadCount)))
+              .fontSize(14)
+              .maxFontScale(Tokens.interfaceScaleFor(14))
+              .fontColor(Colors.secondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            Text(tr(this.workspace.revealAgentIntroducedUnread ? 'agents_agent_introduced_unread_hide' : 'agents_agent_introduced_unread_show'))
+              .fontSize(14)
+              .maxFontScale(Tokens.interfaceScaleFor(14))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.link)
+              .maxLines(1)
+          }.width('100%').padding({ left: 16, right: 16 }).constraintSize({ minHeight: 44 })
+        }
+        .width('100%')
+        .padding(0)
+        .backgroundColor(Colors.surface)
+        .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: this.compactRoot && !this.rail ? Tokens.radiusPanel : Tokens.radiusCard })
+        .shadow(PhoneStyle.cardElevation(this.environment.dark))
+        .borderRadius(this.compactRoot && !this.rail ? Tokens.radiusPanel : Tokens.radiusCard)
+        .onClick(() => { Haptics.tap(); this.workspace.toggleRevealAgentIntroducedUnread(); })
+        .id('agents.unread.agent_introduced_filter')
+      }.margin({ left: this.floatingStatusCards ? 16 : 4, right: this.floatingStatusCards ? 16 : 4, top: 8, bottom: 4 })
+    } else if (this.model.hideAgentIntroducedUnreadSupported && !this.model.agentIntroducedUnreadHintDismissed && !this.model.demo) {
+      ListItem() {
+        Column({ space: 6 }) {
+          Row({ space: 8 }) {
+            Text(tr('agents_agent_introduced_unread_hint').replace('{count}', String(this.workspace.agentIntroducedUnreadCount)))
+              .fontSize(13)
+              .maxFontScale(Tokens.interfaceScaleFor(13))
+              .fontColor(Colors.secondary)
+              .layoutWeight(1)
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.xmark')).fontSize('12vp').fontColor([Colors.tertiary])
+            }
+            .width(28).height(28).backgroundColor(Color.Transparent)
+            .accessibilityText(tr('agents_agent_introduced_unread_dismiss'))
+            .onClick(() => { Haptics.tap(); this.model.dismissAgentIntroducedUnreadHint(); })
+            .id('agents.unread.agent_introduced_dismiss')
+          }.width('100%').alignItems(VerticalAlign.Top)
+          Button({ type: ButtonType.Normal }) {
+            Text(tr('agents_agent_introduced_unread_enable'))
+              .fontSize(13)
+              .maxFontScale(Tokens.interfaceScaleFor(13))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.link)
+          }
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .backgroundColor(Colors.control)
+          .borderRadius(Tokens.radiusControl)
+          .enabled(!this.model.agentsDisplaySaving)
+          .onClick(() => {
+            Haptics.tap();
+            this.model.setHideAgentIntroducedUnread(true).then(() => this.workspace.rebuild());
+          })
+          .id('agents.unread.agent_introduced_enable')
+        }
+        .width('100%').alignItems(HorizontalAlign.Start).padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .backgroundColor(Colors.surface)
+        .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: this.compactRoot && !this.rail ? Tokens.radiusPanel : Tokens.radiusCard })
+        .shadow(PhoneStyle.cardElevation(this.environment.dark))
+        .borderRadius(this.compactRoot && !this.rail ? Tokens.radiusPanel : Tokens.radiusCard)
+        .id('agents.unread.agent_introduced_hint')
+      }.margin({ left: this.floatingStatusCards ? 16 : 4, right: this.floatingStatusCards ? 16 : 4, top: 8, bottom: 4 })
+    }
+  }
+
   @Builder markAllSeenRow() {
     ListItem() {
       Button({ type: ButtonType.Normal }) {
@@ -1465,6 +1541,7 @@ export struct AgentListPage {
       List({scroller:this.agentScroller}) {
         if (this.workspace.loading && !this.workspace.hasRows()) ListItem() { LoadingProgress().height(Tokens.touch).width(Tokens.touch).padding(Tokens.page) }
         if (!this.externalSearchControls && shouldShowPersonalAgentsHeading(this.workspace.quickFilter, this.workspace.search, this.personalAgentCount)) this.personalAgentsHeadingRow()
+        if (this.workspace.quickFilter === 'unread' && this.workspace.agentIntroducedUnreadCount > 0) this.agentIntroducedUnreadRow()
         if (this.workspace.quickFilter === 'unread' && this.workspace.unreadShownRows.length > 0) this.markAllSeenRow()
         ForEach(this.groupBindings, (binding: BoundAgentGroup) => {
             ListItemGroup({ header: () => this.groupHeader(binding) }) {

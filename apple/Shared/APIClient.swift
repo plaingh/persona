@@ -238,6 +238,7 @@ nonisolated struct APIClient: Sendable {
     /// The hub's hello has `sessions_cross_machine_hierarchy`: windowed root lists send `cross_machine_hierarchy=1`
     /// and child queries send `parent_machine_id` + `parent_session_id` to retrieve cross-machine and archived-parent children.
     var sessionsCrossMachineHierarchy = false
+    var sessionsAgentIntroduced = false
     /// Execution surface is diagnostic only; authorization still uses the paired hub credential.
     var clientMetadata: RequestClientMetadata = .current
     /// Answers the demo config's requests (DemoHub registers it at launch); every endpoint goes through `request`.
@@ -2906,6 +2907,7 @@ extension APIClient {
         var useHerdrTabName: Bool? = nil
         var sortByActivity: Bool? = nil
         var showFilter: Bool? = nil
+        var hideAgentIntroducedUnread: Bool? = nil
 
         enum CodingKeys: String, CodingKey {
             case showBotmux = "show_botmux"
@@ -2913,6 +2915,7 @@ extension APIClient {
             case useHerdrTabName = "use_herdr_tab_name"
             case sortByActivity = "sort_by_activity"
             case showFilter = "show_filter"
+            case hideAgentIntroducedUnread = "hide_agent_introduced_unread"
         }
     }
 
@@ -2930,6 +2933,18 @@ extension APIClient {
         return try JSON.decoder.decode(
             AgentsDisplaySettings.self,
             from: await request("PUT", "/api/v1/agents/display-settings", body: Body(useHerdrTabName: enabled))
+        )
+    }
+
+    /// Persists `hide_agent_introduced_unread` on the hub (`PUT /api/v1/agents/display-settings`), returning the acknowledged values.
+    func setAgentsHideAgentIntroducedUnread(_ enabled: Bool) async throws -> AgentsDisplaySettings {
+        struct Body: Encodable {
+            var hideAgentIntroducedUnread: Bool
+            enum CodingKeys: String, CodingKey { case hideAgentIntroducedUnread = "hide_agent_introduced_unread" }
+        }
+        return try JSON.decoder.decode(
+            AgentsDisplaySettings.self,
+            from: await request("PUT", "/api/v1/agents/display-settings", body: Body(hideAgentIntroducedUnread: enabled))
         )
     }
 

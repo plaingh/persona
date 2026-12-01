@@ -57,6 +57,7 @@ final class HubLink: Identifiable {
         c.sessionList = features.contains("sessions_list")
         c.sessionsPageCounts = features.contains("sessions_page_counts")
         c.sessionsHierarchy = features.contains(ChildSessions.feature)
+        c.sessionsAgentIntroduced = features.contains(SessionListQuery.sessionsAgentIntroducedFeature)
         c.sessionsCrossMachineHierarchy = features.contains(ChildSessions.crossMachineFeature)
         #if DEBUG
         c.transport = transportForTests

@@ -143,6 +143,9 @@ export class ClientModel {
   @Trace rememberedHubModules: string[] | null = null;
   @Trace useHerdrTabName: boolean = false;
   @Trace agentsDisplaySupported: boolean = false;
+  @Trace hideAgentIntroducedUnread: boolean = false;
+  @Trace hideAgentIntroducedUnreadSupported: boolean = false;
+  @Trace agentIntroducedUnreadHintDismissed: boolean = false;
   @Trace agentsDisplaySaving: boolean = false;
   private agentsDisplayRevision: number = 0;
   @Trace nextSuggestionsValue: boolean | null = null;
@@ -812,7 +815,7 @@ export class ClientModel {
     this.sendAttempts.clear(); this.feedbackChanged();
     this.profile = profile; const scope = this.scope(); this.connected = false;
     this.clearPendingDecisions();
-    this.unresolvedWrites = []; this.operationState = ''; this.mainId = ''; this.mainMachineId = ''; this.sidebarConfig = ''; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++; this.managers = []; this.rosterDefaultId = '';
+    this.unresolvedWrites = []; this.operationState = ''; this.mainId = ''; this.mainMachineId = ''; this.sidebarConfig = ''; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++; this.managers = []; this.rosterDefaultId = '';
     this.namingAgentKeys = [];
     this.publishedImageLimits = {};
     this.demo = false; this.demoRepository = undefined; this.error = '';
@@ -830,6 +833,10 @@ export class ClientModel {
         if (typeof parsedDisplay['use_herdr_tab_name'] === 'boolean') {
           this.useHerdrTabName = parsedDisplay['use_herdr_tab_name'] === true;
           this.agentsDisplaySupported = true;
+        }
+        if (typeof parsedDisplay['hide_agent_introduced_unread'] === 'boolean') {
+          this.hideAgentIntroducedUnread = parsedDisplay['hide_agent_introduced_unread'] === true;
+          this.hideAgentIntroducedUnreadSupported = true;
         }
       } catch (_) {}
     }
@@ -976,7 +983,7 @@ export class ClientModel {
       this.sessionsReady = false; this.sessions = []; this.conversations = []; this.machines = []; this.managers = []; this.todos = []; this.knowledge = []; this.inbox = [];
       this.clearPendingDecisions();
       this.messages = []; this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.detail = ''; this.reply = ''; this.mainId = ''; this.mainMachineId = ''; this.sidebarConfig = '';
-      this.unresolvedWrites = []; this.operationState = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = ''; this.pendingContinuation = ''; this.pendingContinuationDraft = undefined; this.draftLoading = false; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++; this.error = '';
+      this.unresolvedWrites = []; this.operationState = ''; this.notificationTarget = ''; this.pendingXiaoYiRoute = ''; this.pendingContinuation = ''; this.pendingContinuationDraft = undefined; this.draftLoading = false; this.features = []; this.rememberedHubModules = null; this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++; this.nextSuggestionsValue = null; this.nextSuggestionsLoaded = false; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++; this.error = '';
       this.namingAgentKeys = [];
       this.publishedImageLimits = {};
     }
@@ -1147,6 +1154,26 @@ export class ClientModel {
       }
     }
   }
+  private syncViewsHideAgentIntroducedUnread(profileId: string, supported: boolean, enabled: boolean): void {
+    for (const view of this.views.values()) {
+      if (view.profile.id === profileId && !view.retired) {
+        view.hideAgentIntroducedUnreadSupported = supported;
+        view.hideAgentIntroducedUnread = enabled;
+      }
+    }
+  }
+  private persistAgentsDisplayCache(profileId: string): Promise<void> {
+    const keys: string[] = [];
+    const values: Object[] = [];
+    if (this.agentsDisplaySupported) { keys.push('use_herdr_tab_name'); values.push(this.useHerdrTabName); }
+    if (this.hideAgentIntroducedUnreadSupported) { keys.push('hide_agent_introduced_unread'); values.push(this.hideAgentIntroducedUnread); }
+    if (!keys.length) return Promise.resolve();
+    return this.local.put(this.agentsDisplayKey(profileId), JSON.stringify(Wire.payload(keys, values))).catch(() => {});
+  }
+  dismissAgentIntroducedUnreadHint(): void {
+    this.agentIntroducedUnreadHintDismissed = true;
+    this.local.put('agents-introduced-unread-hint-dismissed', '1').catch(() => {});
+  }
   async refreshNavigation(repo: HubRepository, generation: number, scope: string): Promise<void> {
     if (this.demo) return;
     try {
@@ -1166,17 +1193,34 @@ export class ClientModel {
         this.agentsDisplaySupported = true;
         this.useHerdrTabName = enabled;
         this.syncViewsAgentsDisplay(this.profile.id, true, enabled);
-        this.local.put(this.agentsDisplayKey(this.profile.id), JSON.stringify(Wire.payload(['use_herdr_tab_name'], [enabled]))).catch(() => {});
       } else {
         this.agentsDisplaySupported = false;
         this.useHerdrTabName = false;
         this.syncViewsAgentsDisplay(this.profile.id, false, false);
       }
+      if (typeof result['hide_agent_introduced_unread'] === 'boolean') {
+        const hide = result['hide_agent_introduced_unread'] === true;
+        this.hideAgentIntroducedUnreadSupported = true;
+        this.hideAgentIntroducedUnread = hide;
+        this.syncViewsHideAgentIntroducedUnread(this.profile.id, true, hide);
+      } else {
+        this.hideAgentIntroducedUnreadSupported = false;
+        this.hideAgentIntroducedUnread = false;
+        this.syncViewsHideAgentIntroducedUnread(this.profile.id, false, false);
+      }
+      this.persistAgentsDisplayCache(this.profile.id);
+      try {
+        const dismissed = await this.local.get('agents-introduced-unread-hint-dismissed');
+        if (dismissed === '1') this.agentIntroducedUnreadHintDismissed = true;
+      } catch (_) {}
     } catch (error) {
       if (error instanceof HttpFailure && [404, 501].includes(error.status) && this.owns(generation, scope) && rev === this.agentsDisplayRevision) {
         this.agentsDisplaySupported = false;
         this.useHerdrTabName = false;
         this.syncViewsAgentsDisplay(this.profile.id, false, false);
+        this.hideAgentIntroducedUnreadSupported = false;
+        this.hideAgentIntroducedUnread = false;
+        this.syncViewsHideAgentIntroducedUnread(this.profile.id, false, false);
       }
     }
   }
@@ -1195,12 +1239,40 @@ export class ClientModel {
       this.agentsDisplaySupported = true;
       this.useHerdrTabName = acknowledged;
       this.syncViewsAgentsDisplay(profileId, true, acknowledged);
-      await this.local.put(this.agentsDisplayKey(profileId), JSON.stringify(Wire.payload(['use_herdr_tab_name'], [acknowledged]))).catch(() => {});
+      await this.persistAgentsDisplayCache(profileId);
       return true;
     } catch (error) {
       if (this.owns(generation, scope) && this.repository === repo && rev === this.agentsDisplayRevision) {
         this.useHerdrTabName = previous;
         this.syncViewsAgentsDisplay(profileId, true, previous);
+        this.failure(error as Error);
+      }
+      return false;
+    } finally {
+      if (this.owns(generation, scope) && rev === this.agentsDisplayRevision) this.agentsDisplaySaving = false;
+    }
+  }
+  async setHideAgentIntroducedUnread(enabled: boolean): Promise<boolean> {
+    if (this.demo || !this.connected || !this.repository || this.agentsDisplaySaving) return false;
+    const generation = this.generation, scope = this.scope(), repo = this.repository, profileId = this.profile.id;
+    const previous = this.hideAgentIntroducedUnread;
+    const rev = ++this.agentsDisplayRevision;
+    this.agentsDisplaySaving = true;
+    this.hideAgentIntroducedUnread = enabled;
+    this.syncViewsHideAgentIntroducedUnread(profileId, true, enabled);
+    try {
+      const result = await repo.call('/api/v1/agents/display-settings', 'PUT', Wire.payload(['hide_agent_introduced_unread'], [enabled]));
+      if (!this.owns(generation, scope) || this.repository !== repo || rev !== this.agentsDisplayRevision) return false;
+      const acknowledged = typeof result['hide_agent_introduced_unread'] === 'boolean' ? result['hide_agent_introduced_unread'] === true : enabled;
+      this.hideAgentIntroducedUnreadSupported = true;
+      this.hideAgentIntroducedUnread = acknowledged;
+      this.syncViewsHideAgentIntroducedUnread(profileId, true, acknowledged);
+      await this.persistAgentsDisplayCache(profileId);
+      return true;
+    } catch (error) {
+      if (this.owns(generation, scope) && this.repository === repo && rev === this.agentsDisplayRevision) {
+        this.hideAgentIntroducedUnread = previous;
+        this.syncViewsHideAgentIntroducedUnread(profileId, true, previous);
         this.failure(error as Error);
       }
       return false;
@@ -2430,7 +2502,7 @@ export class ClientModel {
     this.namingAgentKeys = [];
     this.demo = true; this.connected = true; this.profile = new HubProfile('demo', tr('local_demo')); this.profile.hubId = 'demo'; this.profile.manager = 'demo';
     this.features = []; this.rememberedHubModules = null; this.sidebarConfig = '';
-    this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++;
+    this.useHerdrTabName = false; this.agentsDisplaySupported = false; this.hideAgentIntroducedUnread = false; this.hideAgentIntroducedUnreadSupported = false; this.agentsDisplaySaving = false; this.agentsDisplayRevision++;
     this.nextSuggestionsValue = true; this.nextSuggestionsLoaded = true; this.nextSuggestionsSaving = false; this.nextSuggestionsError = ''; this.nextSuggestionsRevision++;
     this.sendAttempts.clear(); this.feedbackChanged();
     this.demoRepository = new DemoRepository(this.local); this.repository = this.demoRepository;

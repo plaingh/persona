@@ -227,6 +227,9 @@ pub struct Settings {
     /// The projection itself never reads a clock; without this field `since:` matches nothing.
     #[serde(default)]
     pub now: Option<String>,
+    /// Opt-in quiet mode: hide Agent-introduced sessions from Unread quick filter & counts (#19545). Off by default.
+    #[serde(default)]
+    pub hide_agent_introduced_unread: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
@@ -296,6 +299,8 @@ pub struct Counts {
     pub working: usize,
     #[serde(rename = "backgroundWaiting")]
     pub background_waiting: usize,
+    #[serde(rename = "agentIntroducedUnread", skip_serializing_if = "is_zero")]
+    pub agent_introduced_unread: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -363,6 +368,7 @@ struct Row {
     is_waiting: bool,
     background_waiting: bool,
     nested_subtask: bool,
+    agent_introduced: bool,
     space_kind: String,
     pane_id: Option<String>,
     pane_index: Option<i64>,
@@ -444,6 +450,7 @@ impl Row {
                         .is_none_or(|children| children.working == 0 && children.needs_you == 0)
             },
             nested_subtask: session.nested_subtask,
+            agent_introduced: session.is_agent_introduced(),
             space_kind: session.space_kind.clone().unwrap_or_default(),
             pane_id: session.pane_id.clone(),
             pane_index: session.pane_index,
@@ -898,13 +905,14 @@ fn project_impl(input: &Input, oldest_first: bool) -> Projection {
             Row::new(session.clone(), input, view)
         })
         .collect();
-    let counts = counts(&base);
+    let hide_agent_unread = input.settings.hide_agent_introduced_unread;
+    let counts = counts(&base, hide_agent_unread);
     let quick = input.settings.quick;
     let matching: HashSet<&str> = if quick == Quick::All {
         HashSet::new()
     } else {
         base.iter()
-            .filter(|row| quick_matches(row, quick))
+            .filter(|row| quick_matches(row, quick, hide_agent_unread))
             .map(|row| row.id.as_str())
             .collect()
     };
@@ -968,7 +976,7 @@ fn project_impl(input: &Input, oldest_first: bool) -> Projection {
         .then(|| tab_rows(&unpinned, &groups, &input.settings));
     Projection {
         counts,
-        filter_counts: input.settings.include_filter_counts.then(|| filter_counts(&base)),
+        filter_counts: input.settings.include_filter_counts.then(|| filter_counts(&base, hide_agent_unread)),
         groups,
         rows,
         unread_shown,
@@ -1026,7 +1034,7 @@ pub fn project_with_order(input: &Input) -> Projection {
     project_impl(input, true)
 }
 
-fn counts(base: &[Row]) -> Counts {
+fn counts(base: &[Row], hide_agent_introduced_unread: bool) -> Counts {
     let mut counts = Counts::default();
     for row in base.iter().filter(|row| !row.nested_subtask) {
         match row.counted_state() {
@@ -1037,7 +1045,14 @@ fn counts(base: &[Row]) -> Counts {
             // ChatsView.count(_:) counts by countedState without excluding mutes (the filter bar's
             // `filterCounts` is a separate predicate, AgentFilter.matches, which does exclude them).
             AgentState::NeedsYou => counts.needs_you += 1,
-            AgentState::Unread => counts.unread += 1,
+            AgentState::Unread => {
+                if row.agent_introduced && !row.muted {
+                    counts.agent_introduced_unread += 1;
+                }
+                if !hide_agent_introduced_unread || !row.agent_introduced {
+                    counts.unread += 1;
+                }
+            }
             AgentState::Working => counts.working += 1,
             _ => {}
         }
@@ -1048,24 +1063,31 @@ fn counts(base: &[Row]) -> Counts {
     counts
 }
 
-fn quick_matches(row: &Row, quick: Quick) -> bool {
+fn quick_matches(row: &Row, quick: Quick, hide_agent_introduced_unread: bool) -> bool {
     match quick {
         Quick::All => true,
         Quick::NeedsYou if row.view.is_some() => row.counted_state() == AgentState::NeedsYou,
         Quick::NeedsYou => row.state == AgentState::NeedsYou,
-        Quick::Unread => row.counted_state() == AgentState::Unread && !row.muted,
+        Quick::Unread => {
+            row.counted_state() == AgentState::Unread
+                && !row.muted
+                && (!hide_agent_introduced_unread || !row.agent_introduced)
+        }
         Quick::Working => row.counted_state() == AgentState::Working && !row.muted,
         Quick::BackgroundWaiting => row.background_waiting && !row.muted,
     }
 }
 
-fn filter_counts(base: &[Row]) -> Counts {
+fn filter_counts(base: &[Row], hide_agent_introduced_unread: bool) -> Counts {
     let mut totals = Counts::default();
     for row in base {
-        totals.needs_you += usize::from(quick_matches(row, Quick::NeedsYou));
-        totals.unread += usize::from(quick_matches(row, Quick::Unread));
-        totals.working += usize::from(quick_matches(row, Quick::Working));
-        totals.background_waiting += usize::from(quick_matches(row, Quick::BackgroundWaiting));
+        totals.needs_you += usize::from(quick_matches(row, Quick::NeedsYou, hide_agent_introduced_unread));
+        totals.unread += usize::from(quick_matches(row, Quick::Unread, hide_agent_introduced_unread));
+        totals.working += usize::from(quick_matches(row, Quick::Working, hide_agent_introduced_unread));
+        totals.background_waiting += usize::from(quick_matches(row, Quick::BackgroundWaiting, hide_agent_introduced_unread));
+        if row.counted_state() == AgentState::Unread && !row.muted && row.agent_introduced {
+            totals.agent_introduced_unread += 1;
+        }
     }
     totals
 }

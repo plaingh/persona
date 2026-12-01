@@ -63,6 +63,13 @@ class AgentsPreferences @Inject constructor(
             herdrTabNameHubs = hubs.filter { pair ->
                 p[useHerdrTabNameKey(pair.scope)] == true
             }.mapTo(mutableSetOf()) { it.namespace },
+            hideAgentIntroducedUnreadHubs = hubs.filter { pair ->
+                p[hideAgentIntroducedUnreadKey(pair.scope)] == true
+            }.mapTo(mutableSetOf()) { it.namespace },
+            agentIntroducedUnreadSupportedHubs = hubs.filter { pair ->
+                p[hideAgentIntroducedUnreadKey(pair.scope)] != null
+            }.mapTo(mutableSetOf()) { it.namespace },
+            agentIntroducedUnreadHintDismissed = p[agentIntroducedUnreadHintDismissedKey] ?: false,
             foldedTabs = p[foldedTabsKey].orEmpty(),
             folds = AgentGrouping.entries.associateWith { p[foldsKey(it)].orEmpty() },
             pins = AgentPreferences(remote.pins.spaces, remote.pins.sessions, remote.pins.allowed),
@@ -118,6 +125,8 @@ class AgentsPreferences @Inject constructor(
             it[showBotmuxKey(pair.scope)] = acknowledged.showBotmux
             acknowledged.useHerdrTabName?.let { enabled -> it[useHerdrTabNameKey(pair.scope)] = enabled }
                 ?: it.remove(useHerdrTabNameKey(pair.scope))
+            acknowledged.hideAgentIntroducedUnread?.let { enabled -> it[hideAgentIntroducedUnreadKey(pair.scope)] = enabled }
+                ?: it.remove(hideAgentIntroducedUnreadKey(pair.scope))
             if (it[migrationScope] == pair.scope) {
                 it.remove(legacyHideBotmux)
                 it.remove(migrationScope)
@@ -149,8 +158,36 @@ class AgentsPreferences @Inject constructor(
                 it[showBotmuxKey(selected.scope)] = acknowledged.showBotmux
                 acknowledged.useHerdrTabName?.let { value -> it[useHerdrTabNameKey(selected.scope)] = value }
                     ?: it.remove(useHerdrTabNameKey(selected.scope))
+                acknowledged.hideAgentIntroducedUnread?.let { value -> it[hideAgentIntroducedUnreadKey(selected.scope)] = value }
+                    ?: it.remove(hideAgentIntroducedUnreadKey(selected.scope))
             }
         }
+    }
+
+    override val hideAgentIntroducedUnread: Flow<Boolean?>
+        get() = combine(store.data, displayHubs.paired()) { p, hubs ->
+            val selected = hubs.firstOrNull { it.selected } ?: hubs.singleOrNull() ?: return@combine null
+            p[hideAgentIntroducedUnreadKey(selected.scope)]
+        }
+
+    override suspend fun setHideAgentIntroducedUnread(enabled: Boolean) {
+        val hubs = displayHubs.paired().first()
+        val selected = hubs.firstOrNull { it.selected } ?: hubs.singleOrNull()
+            ?: throw IllegalStateException("No paired hub selected")
+        displayLocks.getOrPut(selected.scope) { Mutex() }.withLock {
+            val acknowledged = selected.api.setHideAgentIntroducedUnread(enabled)
+            store.edit {
+                it[showBotmuxKey(selected.scope)] = acknowledged.showBotmux
+                acknowledged.useHerdrTabName?.let { value -> it[useHerdrTabNameKey(selected.scope)] = value }
+                    ?: it.remove(useHerdrTabNameKey(selected.scope))
+                acknowledged.hideAgentIntroducedUnread?.let { value -> it[hideAgentIntroducedUnreadKey(selected.scope)] = value }
+                    ?: it.remove(hideAgentIntroducedUnreadKey(selected.scope))
+            }
+        }
+    }
+
+    suspend fun dismissAgentIntroducedUnreadHint() {
+        store.edit { it[agentIntroducedUnreadHintDismissedKey] = true }
     }
     suspend fun range(scope: String, value: AgentRange) { store.edit { it[agentRangeKey(scope)] = value.name } }
     suspend fun compact(value: Boolean) { store.edit { it[compactKey] = value } }
@@ -209,6 +246,8 @@ private val legacyHideBotmux = booleanPreferencesKey("hide-botmux")
 private val migrationScope = stringPreferencesKey("hide-botmux-migration-scope")
 private fun showBotmuxKey(scope: String) = booleanPreferencesKey("agents-show-botmux:$scope")
 private fun useHerdrTabNameKey(scope: String) = booleanPreferencesKey("agents-use-herdr-tab-name:$scope")
+private fun hideAgentIntroducedUnreadKey(scope: String) = booleanPreferencesKey("agents-hide-agent-introduced-unread:$scope")
+private val agentIntroducedUnreadHintDismissedKey = booleanPreferencesKey("agents-agent-introduced-unread-hint-dismissed")
 private fun Preferences.ownsLegacy(pair: AgentsDisplayHub) = this[migrationScope]?.let { it == pair.scope } ?: pair.selected
 private fun foldsKey(grouping: AgentGrouping) = stringSetPreferencesKey("folds-${grouping.name}")
 
@@ -223,6 +262,12 @@ data class AgentsPreferencesSnapshot(
     val hiddenBotmuxHubs: Set<String?> = emptySet(),
     /** Hub namespaces whose `use_herdr_tab_name` preference is enabled (#13899). */
     val herdrTabNameHubs: Set<String?> = emptySet(),
+    /** Hub namespaces whose `hide_agent_introduced_unread` preference is enabled. */
+    val hideAgentIntroducedUnreadHubs: Set<String?> = emptySet(),
+    /** Hub namespaces that advertise `hide_agent_introduced_unread`. */
+    val agentIntroducedUnreadSupportedHubs: Set<String?> = emptySet(),
+    /** Whether the user dismissed the in-context Unread discovery tip on this device. */
+    val agentIntroducedUnreadHintDismissed: Boolean = false,
     /** The herdr tabs whose agents the list folds to the tab's row ([AgentTab.foldKey]); every other tab is open. */
     val foldedTabs: Set<String> = emptySet(),
     /** Each grouping's folded sections and computers ([AgentsPreferences.folds]). */
@@ -236,6 +281,7 @@ data class AgentsPreferencesSnapshot(
 ) {
     internal fun hides(session: Session) = session.isBotmux && GroupKeys.namespaceOf(session.machineId) in hiddenBotmuxHubs
     fun prefersHerdrTabName(session: Session): Boolean = GroupKeys.namespaceOf(session.machineId) in herdrTabNameHubs
+    fun hidesAgentIntroducedUnread(session: Session): Boolean = GroupKeys.namespaceOf(session.machineId) in hideAgentIntroducedUnreadHubs
     /** What Glass draws the agents as (iOS `AgentListDisplay`); Brief and Board read [compact] alone. */
     val display: AgentListDisplay get() = AgentListDisplay.of(rowStyle, compact)
 }

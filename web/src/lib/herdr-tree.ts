@@ -130,13 +130,19 @@ const BUCKET_ORDER: Record<HomeBucket, (a: Session, b: Session) => number> = {
  *  state, though the tab still lists it. Each tab's `lead` is, of its panes in that state, the one the bucket orders
  *  first (the longest working, the latest to ask or finish): its time and words are the row's, and the rows are
  *  ordered by it the way single agents are — working tabs the longest working first, the others the latest first. */
-export function homeTaskGroups(sessions: readonly Session[], interactions: readonly CardOf[]): Record<HomeBucket, TabGroup[]> {
+export interface HomeOverviewOptions {
+  /** When enabled, agent-introduced sessions do not pull tabs into Overview's Unread section or Mark all as seen. */
+  hideAgentIntroducedUnread?: boolean;
+}
+
+export function homeTaskGroups(sessions: readonly Session[], interactions: readonly CardOf[], opts?: HomeOverviewOptions): Record<HomeBucket, TabGroup[]> {
   // a child session's card is its parent's (#5120): the parent waits in Needs you's cards, not in a row of its own too
   const asked = new Set(interactions.map(homeKey));
   const carded = (s: Session) => stateOf(s) === "needs_you" && asked.has(`${s.machine_id}/${s.session_id}`);
+  const quietUnread = (s: Session) => Boolean(opts?.hideAgentIntroducedUnread) && (s.agent_introduced === true || s.is_subagent === true) && activityOf(s) === "unread";
   const out: Record<HomeBucket, TabGroup[]> = { needs: [], working: [], waiting: [], unread: [] };
   for (const g of tabGroups(sessions.filter((s) => !s.assistant && activityOf(s) !== "offline"))) {
-    const eligible = g.sessions.filter((s) => !carded(s));
+    const eligible = g.sessions.filter((s) => !carded(s) && !quietUnread(s));
     const state = summaryState(eligible);
     const inState = eligible.filter((s) => activityOf(s) === state);
     const busy = state === "working" ? inState.filter((s) => !backgroundWaiting(s)) : inState;
@@ -154,12 +160,14 @@ export function homeTaskGroups(sessions: readonly Session[], interactions: reado
  *  all of them, as before tabs were rows, though some sit in tabs filed under needs-you or working — and where that
  *  action goes: "Done, not seen yet"'s header, beside the summary when that section is empty, nowhere when none is unread;
  *  and whether there is nothing to do (no card waiting either). */
-export function homeOverview(sessions: readonly Session[], interactions: readonly CardOf[]) {
-  const groups = homeTaskGroups(sessions, interactions);
-  const unread = sessions.filter((s) => !s.assistant && activityOf(s) === "unread");
+export function homeOverview(sessions: readonly Session[], interactions: readonly CardOf[], opts?: HomeOverviewOptions) {
+  const groups = homeTaskGroups(sessions, interactions, opts);
+  const hide = Boolean(opts?.hideAgentIntroducedUnread);
+  const unread = sessions.filter((s) => !s.assistant && activityOf(s) === "unread" && !(hide && (s.agent_introduced === true || s.is_subagent === true)));
+  const agentIntroducedUnread = sessions.filter((s) => !s.assistant && activityOf(s) === "unread" && (s.agent_introduced === true || s.is_subagent === true)).length;
   const markAllAt: "section" | "summary" | undefined = !unread.length ? undefined : groups.unread.length ? "section" : "summary";
   const quiet = !interactions.length && !groups.needs.length && !groups.working.length && !groups.waiting.length && !groups.unread.length;
-  return { groups, unread, markAllAt, quiet };
+  return { groups, unread, agentIntroducedUnread, markAllAt, quiet };
 }
 
 /** The sidebar keys a multi-agent tab's rows register under (the gliding highlight and keeping the open row in view):

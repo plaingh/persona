@@ -330,3 +330,43 @@ func TestBackgroundStalledSinceWire(t *testing.T) {
 		t.Fatalf("an unset one is omitted: %s", b)
 	}
 }
+
+func TestSessionAgentIntroducedRoundTrip(t *testing.T) {
+	var base Session
+	base.SessionID = "s1"
+	if base.AgentIntroduced() || base.IsAgentIntroduced() {
+		t.Fatal("plain session must not be agent-introduced")
+	}
+	copyRow := base
+	copyRow.SetAgentIntroduced(true)
+	if base.AgentIntroduced() {
+		t.Fatal("SetAgentIntroduced mutated original copy")
+	}
+	if !copyRow.AgentIntroduced() || !copyRow.IsAgentIntroduced() {
+		t.Fatal("SetAgentIntroduced(true) did not set flag")
+	}
+	checkWire(t, "agent_introduced session", copyRow)
+	b, err := json.Marshal(copyRow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Session
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.AgentIntroduced() || !decoded.IsAgentIntroduced() {
+		t.Fatalf("round-trip lost agent_introduced: %s", b)
+	}
+	decoded.SetAgentIntroduced(false)
+	if decoded.Hierarchy != nil {
+		t.Fatalf("clearing sole hierarchy field should nil Hierarchy, got %+v", decoded.Hierarchy)
+	}
+	sub := Session{SessionID: "c1", IsSubagent: true}
+	if !sub.IsAgentIntroduced() {
+		t.Fatal("subagent must report IsAgentIntroduced")
+	}
+	parented := Session{SessionID: "c2", ParentSessionID: "p1"}
+	if !parented.IsAgentIntroduced() {
+		t.Fatal("parented session must report IsAgentIntroduced")
+	}
+}

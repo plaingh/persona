@@ -72,8 +72,46 @@ func runtimeEnvSessionID(env map[string]string) string {
 // pickedEnv takes the pane variables (paneEnvKeys: the engines', and tmux's) out of an environment listing (NAME=value,
 // NUL- or space-separated: /proc/<pid>/environ, ps -E).
 var observedClaudeEnvKeys = append(append(append([]string(nil), paneEnvKeys...),
-	"CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", agyConversationEnv),
+	"CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", agyConversationEnv,
+	"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CODEX_THREAD_ID", "PERSONA_AGENT_INTRODUCED"),
 	personaSessionEnvNames...)
+
+// agentIntroducedByEnv reports whether a live process's inherited environment shows it was launched from inside
+// another Agent's shell or via an explicit Persona agent-introduced marker (#19545). ownID is the process's own
+// session/thread/conversation id so a process that exports its own id is never misclassified.
+func agentIntroducedByEnv(env map[string]string, agent, ownID string) bool {
+	if len(env) == 0 {
+		return false
+	}
+	if truthyEnv(env["PERSONA_AGENT_INTRODUCED"]) || truthyEnv(env["CLAUDE_CODE_CHILD_SESSION"]) {
+		return true
+	}
+	switch agent {
+	case "claude":
+		if sid := strings.TrimSpace(env["CLAUDE_CODE_SESSION_ID"]); sid != "" && sid != ownID {
+			return true
+		}
+		return strings.TrimSpace(env["CODEX_THREAD_ID"]) != "" || strings.TrimSpace(env[agyConversationEnv]) != ""
+	case "codex":
+		if tid := strings.TrimSpace(env["CODEX_THREAD_ID"]); tid != "" && tid != ownID {
+			return true
+		}
+		return truthyEnv(env["CLAUDECODE"]) || strings.TrimSpace(env["CLAUDE_CODE_SESSION_ID"]) != "" || strings.TrimSpace(env[agyConversationEnv]) != ""
+	case agyAgent:
+		if cid := strings.TrimSpace(env[agyConversationEnv]); cid != "" && cid != ownID {
+			return true
+		}
+		return truthyEnv(env["CLAUDECODE"]) || strings.TrimSpace(env["CLAUDE_CODE_SESSION_ID"]) != "" || strings.TrimSpace(env["CODEX_THREAD_ID"]) != ""
+	default:
+		return truthyEnv(env["CLAUDECODE"]) || strings.TrimSpace(env["CLAUDE_CODE_SESSION_ID"]) != "" ||
+			strings.TrimSpace(env["CODEX_THREAD_ID"]) != "" || strings.TrimSpace(env[agyConversationEnv]) != ""
+	}
+}
+
+func truthyEnv(v string) bool {
+	v = strings.TrimSpace(strings.ToLower(v))
+	return v != "" && v != "0" && v != "false" && v != "no"
+}
 
 func pickedEnv(listing string) map[string]string {
 	out := map[string]string{}

@@ -34,6 +34,7 @@ struct SettingsAgentView: View {
                 Text("Agent tools and automation for this assistant's computers.")
             }
             AgentHerdrTabNameSection()
+            AgentQuietIntroducedUnreadSection()
         }
         .themedGroupedPage()
         .detailTitle(String(localized: "Agent"))
@@ -89,6 +90,63 @@ struct AgentHerdrTabNameSection: View {
                     }
                 } footer: {
                     Text("Shows the name of the tab the agent runs in. Syncs across your devices.")
+                }
+            }
+        }
+        .task(id: model.hub?.group) {
+            await store?.refresh()
+        }
+    }
+}
+
+/// Settings › Agent › "Quiet Agent-introduced sessions": mirrors Web `AgentsDisplayRow` and Android.
+/// Off by default; hidden on older hubs (when `hide_agent_introduced_unread` is absent) and in Demo Mode.
+struct AgentQuietIntroducedUnreadSection: View {
+    @Environment(AppModel.self) private var model
+
+    private var store: AgentsDisplayStore? {
+        guard !model.isDemo else { return nil }
+        return model.hub?.agentsDisplay
+    }
+
+    var body: some View {
+        Group {
+            if let store, let enabled = store.hideAgentIntroducedUnread {
+                Section {
+                    SettingsSwitchRow(
+                        title: String(localized: "Quiet Agent-introduced sessions"),
+                        symbol: Theme.Icon.mute,
+                        tint: Theme.accent,
+                        accessibilityID: "settings-hide-agent-introduced-unread",
+                        isOn: Binding(
+                            get: { enabled },
+                            set: { next in Task { await store.setHideAgentIntroducedUnread(next) } }
+                        )
+                    )
+                    .disabled(store.savingHideAgentIntroducedUnread)
+                    if store.savingHideAgentIntroducedUnread {
+                        HStack(spacing: Theme.Space.s) {
+                            ProgressView()
+                            Text("Saving Unread noise setting…")
+                                .font(Theme.Font.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("settings-hide-agent-introduced-unread-saving")
+                    }
+                    if let error = store.hideAgentIntroducedUnreadError {
+                        Label(error, systemImage: Theme.Icon.error)
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(Theme.danger)
+                        Button("Retry [Components b8784c]") {
+                            Task { await store.retryHideAgentIntroducedUnread() }
+                        }
+                        .formButton()
+                        .lineLimit(1)
+                        .disabled(store.savingHideAgentIntroducedUnread)
+                        .accessibilityIdentifier("settings-hide-agent-introduced-unread-retry")
+                    }
+                } footer: {
+                    Text("Skip finished notifications and hide sessions introduced by Agents (Codex, Antigravity, Claude, or Persona) from Unread by default. Approvals and questions always stay visible. Syncs across your devices.")
                 }
             }
         }

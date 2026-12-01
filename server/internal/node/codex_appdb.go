@@ -34,14 +34,15 @@ const codexAppDBRefresh = 5 * time.Second
 const codexAppSidebarMax = 2000
 
 type codexAppThread struct {
-	ID          string `json:"id"`
-	RolloutPath string `json:"rolloutPath"`
-	Title       string `json:"title"`
-	Cwd         string `json:"cwd"`
-	Source      string `json:"source"`
-	Originator  string `json:"originator"`
-	UpdatedAtMs int64  `json:"updatedAtMs"`
-	Paginated   bool   `json:"-"`
+	ID           string `json:"id"`
+	RolloutPath  string `json:"rolloutPath"`
+	Title        string `json:"title"`
+	Cwd          string `json:"cwd"`
+	Source       string `json:"source"`
+	Originator   string `json:"originator"`
+	ThreadSource string `json:"threadSource"`
+	UpdatedAtMs  int64  `json:"updatedAtMs"`
+	Paginated    bool   `json:"-"`
 	// Model and Effort are what the App runs the chat with (its model and reasoning_effort columns, #6501): its
 	// history in the App's database says neither. Empty in a schema without them.
 	Model  string `json:"model"`
@@ -61,10 +62,14 @@ func (t codexAppThread) updated() time.Time {
 // its source is the rollout's session_meta source, a plain string ("vscode", "exec") or a subagent's object
 // (codexSourceObject), and every row read is the App's (readCodexAppThreads). It names no root and no start time.
 func (t codexAppThread) origin() codexOrigin {
-	o := codexOrigin{desktop: true}
+	o := codexOrigin{
+		desktop:      true,
+		agentCreated: strings.TrimSpace(t.ThreadSource) == "agent_created_thread",
+	}
 	source := strings.TrimSpace(t.Source)
 	if !strings.HasPrefix(source, "{") {
-		o.exec, o.sub = source == "exec", source == "subagent"
+		o.exec = source == "exec"
+		o.sub = source == "subagent" || strings.TrimSpace(t.ThreadSource) == "subagent"
 		return o
 	}
 	o.parent, o.guardian, o.sub = codexSourceObject(json.RawMessage(source))
@@ -246,8 +251,9 @@ func readCodexThreads(ctx context.Context, db, where string) (map[string]codexAp
 	}
 	settings := `, COALESCE(model, '') AS model, COALESCE(reasoning_effort, '') AS effort`
 	origin := `, COALESCE(originator, '') AS originator`
+	threadSource := `, COALESCE(thread_source, '') AS threadSource`
 	var out []byte
-	for _, columns := range []string{settings + origin, origin, settings, ""} {
+	for _, columns := range []string{settings + origin + threadSource, settings + origin, origin, settings, ""} {
 		out, err = query(columns) // older schemas may lack settings, originator, or both
 		if err == nil {
 			break
